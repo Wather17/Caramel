@@ -15,21 +15,23 @@ import (
 const vaultInputAnnotation = "caramel.io/indexed-inputs"
 
 var (
-	docxExtensions       = []string{".docx"}
-	pdfExtensions        = []string{".pdf"}
-	textExtensions       = []string{".txt"}
-	colorizeExtensions   = []string{".png", ".jpg", ".jpeg", ".webp", ".docx"}
-	printImageExtensions = []string{".png", ".jpg", ".jpeg", ".jpe", ".jfif", ".jif", ".webp", ".gif", ".bmp", ".tif", ".tiff"}
+	docxExtensions          = []string{".docx"}
+	pdfExtensions           = []string{".pdf"}
+	textExtensions          = []string{".txt"}
+	colorizeExtensions      = []string{".png", ".jpg", ".jpeg", ".webp", ".docx"}
+	printImageExtensions    = []string{".png", ".jpg", ".jpeg", ".jpe", ".jfif", ".jif", ".webp", ".gif", ".bmp", ".tif", ".tiff"}
+	imageCompressExtensions = append(append([]string{}, printImageExtensions...), docxExtensions...)
 )
 
 func init() {
+	registerIndexedInputs(docxCompressCmd, docxExtensions)
 	registerIndexedInputs(docxExtractCmd, docxExtensions)
 	registerIndexedInputs(docxImagesListCmd, docxExtensions)
 	registerIndexedInputs(docxImagesExtractCmd, docxExtensions)
 	registerIndexedInputs(docxSplitCmd, docxExtensions)
 	registerIndexedInputs(docxMergeCmd, docxExtensions)
 	registerIndexedInputs(imageColorizeCmd, colorizeExtensions)
-	registerIndexedInputs(imageCompressCmd, printImageExtensions)
+	registerIndexedInputs(imageCompressCmd, imageCompressExtensions)
 	registerIndexedInputs(cardsCmd, printImageExtensions)
 	registerIndexedInputs(pdf2UpCmd, printImageExtensions)
 	registerIndexedInputs(pdfCreateCmd, printImageExtensions)

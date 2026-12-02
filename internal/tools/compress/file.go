@@ -158,3 +158,11 @@ func writeAtomicMode(path string, data []byte, mode os.FileMode) error {
 }
 
 func WriteImageBytes(path string, data []byte) error { return writeAtomic(path, data) }
+
+// WriteFileAtomic grava data em path de forma atômica sem sobrescrever destino existente.
+func WriteFileAtomic(path string, data []byte) error { return writeAtomic(path, data) }
+
+// ReplaceFileAtomic substitui path atomicamente preservando mode.
+func ReplaceFileAtomic(path string, data []byte, mode os.FileMode) error {
+	return replaceAtomic(path, data, mode)
+}
