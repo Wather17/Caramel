@@ -30,6 +30,7 @@ type compressInputMode int
 const (
 	compressModeAll compressInputMode = iota
 	compressModeDOCX
+	compressModePDF
 )
 
 var icFlags compressFlags
@@ -37,13 +38,14 @@ var icFlags compressFlags
 var imageCompressCmd = &cobra.Command{
 	Use:     "compress <arquivo|pasta> [outros...]",
 	Aliases: []string{"comprimir", "opt"},
-	Short:   "Comprime imagens e arquivos .docx em lote",
-	Long: `Comprime imagens individuais ou em lote, além de imagens embutidas em arquivos .docx.
+	Short:   "Comprime imagens e arquivos .docx/.pdf em lote",
+	Long: `Comprime imagens individuais ou em lote, além de imagens embutidas em arquivos .docx e .pdf.
 
 📚 QUANDO USAR:
-Use para reduzir o tamanho de imagens ou apostilas/provas em .docx antes de compartilhar ou arquivar.`,
+Use para reduzir o tamanho de imagens, provas em .docx ou apostilas em .pdf antes de compartilhar ou arquivar.`,
 	Example: `caramel image compress foto.png
 caramel image compress prova.docx
+caramel image compress apostila.pdf
 caramel image compress ./materiais --recursive --preset balanced`,
 	Args: cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -67,8 +69,10 @@ func isCompressInputSupported(path string, mode compressInputMode) bool {
 	switch mode {
 	case compressModeDOCX:
 		return docx.IsSupportedDOCXFile(path)
+	case compressModePDF:
+		return pdf.IsSupportedPDFFile(path)
 	default:
-		return compress.IsSupportedImageFile(path) || docx.IsSupportedDOCXFile(path)
+		return compress.IsSupportedImageFile(path) || docx.IsSupportedDOCXFile(path) || pdf.IsSupportedPDFFile(path)
 	}
 }
 
@@ -121,19 +125,27 @@ func collectCompressInputs(args []string, recursive bool, mode compressInputMode
 }
 
 func compressCategory(paths []string, mode compressInputMode) string {
-	if mode == compressModeDOCX {
+	switch mode {
+	case compressModeDOCX:
 		return "docx"
+	case compressModePDF:
+		return "pdf"
 	}
 	if len(paths) > 0 {
-		allDOCX := true
+		allDOCX, allPDF := true, true
 		for _, p := range paths {
 			if !docx.IsSupportedDOCXFile(p) {
 				allDOCX = false
-				break
+			}
+			if !pdf.IsSupportedPDFFile(p) {
+				allPDF = false
 			}
 		}
 		if allDOCX {
 			return "docx"
+		}
+		if allPDF {
+			return "pdf"
 		}
 	}
 	return "imagens"
@@ -192,10 +204,14 @@ func runBatchCompress(cmd *cobra.Command, args []string, flags *compressFlags, m
 		return err
 	}
 	if len(paths) == 0 {
-		if mode == compressModeDOCX {
+		switch mode {
+		case compressModeDOCX:
 			return fmt.Errorf("nenhum arquivo .docx encontrado")
+		case compressModePDF:
+			return fmt.Errorf("nenhum arquivo .pdf encontrado")
+		default:
+			return fmt.Errorf("nenhum arquivo suportado encontrado")
 		}
-		return fmt.Errorf("nenhum arquivo suportado encontrado")
 	}
 
 	var plan *output.Plan
@@ -246,6 +262,44 @@ func runBatchCompress(cmd *cobra.Command, args []string, flags *compressFlags, m
 				before += orig
 				after += orig
 				items = append(items, docx.DOCXCompressResult{Input: p, State: "failed", Reason: docxErr.Error(), OriginalBytes: orig, CompressedBytes: orig})
+				continue
+			}
+			before += res.OriginalBytes
+			after += res.CompressedBytes
+			warnings = append(warnings, res.Warnings...)
+			if res.State == "skipped" {
+				skip++
+			} else {
+				ok++
+				if !flags.dryRun && res.Output != "" {
+					outputs = append(outputs, res.Output)
+				}
+			}
+			items = append(items, res)
+			continue
+		}
+
+		if pdf.IsSupportedPDFFile(p) {
+			target := ""
+			if !flags.dryRun && !flags.inPlace {
+				target = resolveCompressTarget(p, sourceRoot, flags.output, ".pdf", len(paths), false, plan)
+			}
+			res, pdfErr := pdf.CompressPDFWithOptions(p, target, pdf.PDFCompressOptions{
+				Compress: opts,
+				MinSize:  minBytes,
+				InPlace:  flags.inPlace,
+				DryRun:   flags.dryRun,
+			})
+			if pdfErr != nil {
+				fail++
+				warnings = append(warnings, fmt.Sprintf("%s: %v", p, pdfErr))
+				var orig int64
+				if info, statErr := os.Stat(p); statErr == nil {
+					orig = info.Size()
+				}
+				before += orig
+				after += orig
+				items = append(items, pdf.PDFCompressResult{Input: p, State: "failed", Reason: pdfErr.Error(), OriginalBytes: orig, CompressedBytes: orig})
 				continue
 			}
 			before += res.OriginalBytes
