@@ -201,7 +201,7 @@ func init() {
 	for _, command := range []*cobra.Command{
 		docxCompressCmd, docxExtractCmd, docxImagesExtractCmd, docxSplitCmd, docxMergeCmd,
 		imageColorizeCmd, imageCompressCmd, imageGenerateCmd, cardsCmd, pdf2UpCmd,
-		pdfCreateCmd, pdfMergeCmd, pdfSplitCmd, pdfPagesRenderCmd, pdfImagesExtractCmd,
+		pdfCreateCmd, pdfMergeCmd, pdfSplitCmd, pdfPagesRenderCmd, pdfImagesExtractCmd, pdfCompressCmd,
 		routineProcessCmd, routineConsolidateCmd,
 	} {
 		registerOpenFlag(command)

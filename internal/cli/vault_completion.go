@@ -20,7 +20,7 @@ var (
 	textExtensions          = []string{".txt"}
 	colorizeExtensions      = []string{".png", ".jpg", ".jpeg", ".webp", ".docx"}
 	printImageExtensions    = []string{".png", ".jpg", ".jpeg", ".jpe", ".jfif", ".jif", ".webp", ".gif", ".bmp", ".tif", ".tiff"}
-	imageCompressExtensions = append(append([]string{}, printImageExtensions...), docxExtensions...)
+	imageCompressExtensions = append(append(append([]string{}, printImageExtensions...), docxExtensions...), pdfExtensions...)
 )
 
 func init() {
@@ -34,6 +34,7 @@ func init() {
 	registerIndexedInputs(imageCompressCmd, imageCompressExtensions)
 	registerIndexedInputs(cardsCmd, printImageExtensions)
 	registerIndexedInputs(pdf2UpCmd, printImageExtensions)
+	registerIndexedInputs(pdfCompressCmd, pdfExtensions)
 	registerIndexedInputs(pdfCreateCmd, printImageExtensions)
 	registerIndexedInputs(pdfMergeCmd, pdfExtensions)
 	registerIndexedInputs(pdfSplitCmd, pdfExtensions)
