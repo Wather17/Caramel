@@ -8,40 +8,81 @@ import (
 
 	"caramel/internal/output"
 	"caramel/internal/tools/compress"
+	"caramel/internal/tools/docx"
 	"caramel/internal/tools/pdf"
 	"github.com/spf13/cobra"
 )
 
-var (
-	icPreset                              string
-	icQuality, icMaxDim                   int
-	icKeep, icRecursive, icInPlace, icDry bool
-	icMin, icOutput                       string
-)
-var imageCompressCmd = &cobra.Command{Use: "compress <imagem|pasta> [outros...]", Aliases: []string{"comprimir", "opt"}, Short: "Comprime imagens em lote", Long: "Comprime imagens individuais ou em lote.\n\n📚 QUANDO USAR:\nUse para reduzir o tamanho de imagens antes de compartilhar ou arquivar.", Example: "caramel image compress foto.png\ncaramel image compress ./materiais --recursive --preset balanced", Args: cobra.MinimumNArgs(1), RunE: runImageCompress}
+type compressFlags struct {
+	preset    string
+	quality   int
+	maxDim    int
+	keep      bool
+	minSize   string
+	recursive bool
+	output    string
+	inPlace   bool
+	dryRun    bool
+}
 
-func runImageCompress(cmd *cobra.Command, args []string) error {
-	if icInPlace && icOutput != "" {
-		return fmt.Errorf("--in-place não pode ser combinado com --output")
+type compressInputMode int
+
+const (
+	compressModeAll compressInputMode = iota
+	compressModeDOCX
+)
+
+var icFlags compressFlags
+
+var imageCompressCmd = &cobra.Command{
+	Use:     "compress <arquivo|pasta> [outros...]",
+	Aliases: []string{"comprimir", "opt"},
+	Short:   "Comprime imagens e arquivos .docx em lote",
+	Long: `Comprime imagens individuais ou em lote, além de imagens embutidas em arquivos .docx.
+
+📚 QUANDO USAR:
+Use para reduzir o tamanho de imagens ou apostilas/provas em .docx antes de compartilhar ou arquivar.`,
+	Example: `caramel image compress foto.png
+caramel image compress prova.docx
+caramel image compress ./materiais --recursive --preset balanced`,
+	Args: cobra.MinimumNArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return runBatchCompress(cmd, args, &icFlags, compressModeAll)
+	},
+}
+
+func bindCompressFlags(cmd *cobra.Command, f *compressFlags) {
+	cmd.Flags().StringVar(&f.preset, "preset", "balanced", "Preset light, balanced ou high")
+	cmd.Flags().IntVarP(&f.quality, "quality", "q", 0, "Qualidade JPEG")
+	cmd.Flags().IntVar(&f.maxDim, "max-dim", 0, "Dimensão máxima; 0 usa o preset")
+	cmd.Flags().BoolVar(&f.keep, "keep-format", false, "Preserva o formato original quando possível")
+	cmd.Flags().StringVarP(&f.minSize, "min-size", "s", "0", "Tamanho mínimo")
+	cmd.Flags().BoolVarP(&f.recursive, "recursive", "r", false, "Inclui subpastas")
+	cmd.Flags().StringVarP(&f.output, "output", "o", "", "Destino")
+	cmd.Flags().BoolVar(&f.inPlace, "in-place", false, "Substitui originais")
+	cmd.Flags().BoolVar(&f.dryRun, "dry-run", false, "Simula sem gravar")
+}
+
+func isCompressInputSupported(path string, mode compressInputMode) bool {
+	switch mode {
+	case compressModeDOCX:
+		return docx.IsSupportedDOCXFile(path)
+	default:
+		return compress.IsSupportedImageFile(path) || docx.IsSupportedDOCXFile(path)
 	}
-	opts, e := compress.ResolveOptions(compress.Options{Preset: compress.Preset(icPreset), Quality: icQuality, MaxDim: icMaxDim, MaxDimSet: cmd.Flags().Changed("max-dim"), KeepFormat: icKeep})
-	if e != nil {
-		return e
-	}
-	min, e := compress.ParseSizeInBytes(icMin)
-	if e != nil {
-		return e
-	}
+}
+
+func collectCompressInputs(args []string, recursive bool, mode compressInputMode) ([]string, string, error) {
 	var paths []string
 	var sourceRoot string
 	for _, arg := range args {
-		info, e := os.Stat(arg)
-		if e != nil {
-			return e
+		info, err := os.Stat(arg)
+		if err != nil {
+			return nil, "", err
 		}
 		if !info.IsDir() {
-			if !compress.IsSupportedImageFile(arg) {
-				return fmt.Errorf("formato não suportado: %s", arg)
+			if !isCompressInputSupported(arg, mode) {
+				return nil, "", fmt.Errorf("formato não suportado: %s", arg)
 			}
 			paths = append(paths, arg)
 			continue
@@ -49,123 +90,223 @@ func runImageCompress(cmd *cobra.Command, args []string) error {
 		if len(args) == 1 {
 			sourceRoot = arg
 		}
-		if icRecursive {
-			e = filepath.WalkDir(arg, func(p string, d os.DirEntry, e error) error {
-				if e != nil {
-					return e
+		if recursive {
+			err = filepath.WalkDir(arg, func(p string, d os.DirEntry, walkErr error) error {
+				if walkErr != nil {
+					return walkErr
 				}
-				if !d.IsDir() && compress.IsSupportedImageFile(p) {
+				if !d.IsDir() && isCompressInputSupported(p, mode) {
 					paths = append(paths, p)
 				}
 				return nil
 			})
 		} else {
-			var es []os.DirEntry
-			es, e = os.ReadDir(arg)
-			if e == nil {
-				for _, d := range es {
+			var entries []os.DirEntry
+			entries, err = os.ReadDir(arg)
+			if err == nil {
+				for _, d := range entries {
 					p := filepath.Join(arg, d.Name())
-					if !d.IsDir() && compress.IsSupportedImageFile(p) {
+					if !d.IsDir() && isCompressInputSupported(p, mode) {
 						paths = append(paths, p)
 					}
 				}
 			}
 		}
-		if e != nil {
-			return e
+		if err != nil {
+			return nil, "", err
 		}
 	}
 	pdf.SortNatural(paths)
-	if len(paths) == 0 {
-		return fmt.Errorf("nenhuma imagem suportada encontrada")
+	return paths, sourceRoot, nil
+}
+
+func compressCategory(paths []string, mode compressInputMode) string {
+	if mode == compressModeDOCX {
+		return "docx"
 	}
+	if len(paths) > 0 {
+		allDOCX := true
+		for _, p := range paths {
+			if !docx.IsSupportedDOCXFile(p) {
+				allDOCX = false
+				break
+			}
+		}
+		if allDOCX {
+			return "docx"
+		}
+	}
+	return "imagens"
+}
+
+func resolveCompressTarget(p, sourceRoot, outFlag, ext string, total int, inPlace bool, plan *output.Plan) string {
+	if inPlace {
+		return p
+	}
+	rel := filepath.Base(p)
+	if sourceRoot != "" {
+		if candidate, err := filepath.Rel(sourceRoot, p); err == nil {
+			rel = candidate
+		}
+	}
+	stemRel := strings.TrimSuffix(rel, filepath.Ext(rel)) + ext
+	if plan != nil {
+		if total == 1 {
+			return filepath.Join(plan.StageDir(), filepath.Base(stemRel))
+		}
+		return filepath.Join(plan.WorkPath(), stemRel)
+	}
+	if outFlag != "" {
+		if total > 1 {
+			return filepath.Join(outFlag, stemRel)
+		}
+		return outFlag
+	}
+	if sourceRoot != "" {
+		return filepath.Join(sourceRoot+"_compressed", strings.TrimSuffix(rel, filepath.Ext(rel))+"_compressed"+ext)
+	}
+	return filepath.Join(filepath.Dir(p), strings.TrimSuffix(filepath.Base(p), filepath.Ext(p))+"_compressed"+ext)
+}
+
+func runBatchCompress(cmd *cobra.Command, args []string, flags *compressFlags, mode compressInputMode) error {
+	if flags.inPlace && flags.output != "" {
+		return fmt.Errorf("--in-place não pode ser combinado com --output")
+	}
+	opts, err := compress.ResolveOptions(compress.Options{
+		Preset:     compress.Preset(flags.preset),
+		Quality:    flags.quality,
+		MaxDim:     flags.maxDim,
+		MaxDimSet:  cmd.Flags().Changed("max-dim"),
+		KeepFormat: flags.keep,
+	})
+	if err != nil {
+		return err
+	}
+	minBytes, err := compress.ParseSizeInBytes(flags.minSize)
+	if err != nil {
+		return err
+	}
+
+	paths, sourceRoot, err := collectCompressInputs(args, flags.recursive, mode)
+	if err != nil {
+		return err
+	}
+	if len(paths) == 0 {
+		if mode == compressModeDOCX {
+			return fmt.Errorf("nenhum arquivo .docx encontrado")
+		}
+		return fmt.Errorf("nenhum arquivo suportado encontrado")
+	}
+
 	var plan *output.Plan
-	if icOutput == "" && !icInPlace && !icDry {
+	if flags.output == "" && !flags.inPlace && !flags.dryRun {
 		shape := output.ShapeBundle
 		if len(paths) == 1 {
 			shape = output.ShapeSingle
 		}
-		plan, e = libraryOutputPlan(cmd, "imagens", shape, outputStem(args[0], "_compressed"), "")
-		if e != nil {
-			return e
+		category := compressCategory(paths, mode)
+		plan, err = libraryOutputPlan(cmd, category, shape, outputStem(args[0], "_compressed"), "")
+		if err != nil {
+			return err
 		}
 		if plan != nil {
 			defer plan.Cleanup()
 		}
 	}
-	renderer, e := output.New(outputOptionsFor(cmd), cmd.OutOrStdout(), cmd.ErrOrStderr())
-	if e != nil {
-		return e
+
+	renderer, err := output.New(outputOptionsFor(cmd), cmd.OutOrStdout(), cmd.ErrOrStderr())
+	if err != nil {
+		return err
 	}
+
 	var outputs, warnings []string
-	var items []compress.FileResult
+	var items []any
 	var before, after int64
 	ok, skip, fail := 0, 0, 0
+
 	for _, p := range paths {
-		info, e := os.Stat(p)
-		if e != nil {
+		if docx.IsSupportedDOCXFile(p) {
+			target := ""
+			if !flags.dryRun && !flags.inPlace {
+				target = resolveCompressTarget(p, sourceRoot, flags.output, ".docx", len(paths), false, plan)
+			}
+			res, docxErr := docx.CompressDOCXWithOptions(p, target, docx.DOCXCompressOptions{
+				Compress: opts,
+				MinSize:  minBytes,
+				InPlace:  flags.inPlace,
+				DryRun:   flags.dryRun,
+			})
+			if docxErr != nil {
+				fail++
+				warnings = append(warnings, fmt.Sprintf("%s: %v", p, docxErr))
+				var orig int64
+				if info, statErr := os.Stat(p); statErr == nil {
+					orig = info.Size()
+				}
+				before += orig
+				after += orig
+				items = append(items, docx.DOCXCompressResult{Input: p, State: "failed", Reason: docxErr.Error(), OriginalBytes: orig, CompressedBytes: orig})
+				continue
+			}
+			before += res.OriginalBytes
+			after += res.CompressedBytes
+			warnings = append(warnings, res.Warnings...)
+			if res.State == "skipped" {
+				skip++
+			} else {
+				ok++
+				if !flags.dryRun && res.Output != "" {
+					outputs = append(outputs, res.Output)
+				}
+			}
+			items = append(items, res)
+			continue
+		}
+
+		info, statErr := os.Stat(p)
+		if statErr != nil {
 			fail++
+			warnings = append(warnings, statErr.Error())
 			continue
 		}
 		before += info.Size()
-		if info.Size() < min {
+		if info.Size() < minBytes {
 			skip++
+			after += info.Size()
 			items = append(items, compress.FileResult{Input: p, State: "skipped", Reason: "abaixo de --min-size", OriginalBytes: info.Size()})
 			continue
 		}
-		b, e := os.ReadFile(p)
-		if e != nil {
+		b, readErr := os.ReadFile(p)
+		if readErr != nil {
 			fail++
-			items = append(items, compress.FileResult{Input: p, State: "failed", Reason: e.Error(), OriginalBytes: info.Size()})
+			after += info.Size()
+			items = append(items, compress.FileResult{Input: p, State: "failed", Reason: readErr.Error(), OriginalBytes: info.Size()})
 			continue
 		}
-		r, e := compress.CompressImageBytes(b, opts)
-		if e != nil {
+		r, compErr := compress.CompressImageBytes(b, opts)
+		if compErr != nil {
 			fail++
-			warnings = append(warnings, e.Error())
+			after += info.Size()
+			warnings = append(warnings, compErr.Error())
 			continue
 		}
 		if r.Skipped {
 			skip++
+			after += info.Size()
 			items = append(items, compress.FileResult{Input: p, State: "skipped", Reason: r.Reason, OriginalBytes: info.Size()})
 			continue
 		}
 		after += int64(len(r.Data))
-		if icDry {
+		if flags.dryRun {
 			ok++
 			items = append(items, compress.FileResult{Input: p, State: "compressed", OriginalBytes: info.Size(), CompressedBytes: int64(len(r.Data)), Format: r.Format})
 			continue
 		}
-		target := icOutput
-		if plan != nil {
-			if len(paths) == 1 {
-				target = filepath.Join(plan.StageDir(), filepath.Base(p))
-			} else {
-				target = filepath.Join(plan.WorkPath(), filepath.Base(p))
-			}
-		}
-		rel := filepath.Base(p)
-		if sourceRoot != "" {
-			if candidate, e := filepath.Rel(sourceRoot, p); e == nil {
-				rel = candidate
-			}
-		}
-		if target != "" && len(paths) > 1 {
-			target = filepath.Join(target, rel)
-		} else if target == "" && !icInPlace {
-			if sourceRoot != "" {
-				target = filepath.Join(sourceRoot+"_compressed", strings.TrimSuffix(rel, filepath.Ext(rel))+"_compressed"+r.Extension)
-			} else {
-				target = filepath.Join(filepath.Dir(p), strings.TrimSuffix(filepath.Base(p), filepath.Ext(p))+"_compressed"+r.Extension)
-			}
-		} else if target == "" {
-			target = p
-		}
-		if icInPlace {
-			fr, e := compress.CompressImageFileInPlace(p, opts)
-			if e != nil {
+		if flags.inPlace {
+			fr, inPlaceErr := compress.CompressImageFileInPlace(p, opts)
+			if inPlaceErr != nil {
 				fail++
-				warnings = append(warnings, e.Error())
+				warnings = append(warnings, inPlaceErr.Error())
 				continue
 			}
 			ok++
@@ -173,47 +314,48 @@ func runImageCompress(cmd *cobra.Command, args []string) error {
 			items = append(items, fr)
 			continue
 		}
-		e = compress.WriteImageBytes(target, r.Data)
-		if e != nil {
+		target := resolveCompressTarget(p, sourceRoot, flags.output, r.Extension, len(paths), false, plan)
+		if writeErr := compress.WriteImageBytes(target, r.Data); writeErr != nil {
 			fail++
-			warnings = append(warnings, e.Error())
-			items = append(items, compress.FileResult{Input: p, State: "failed", Reason: e.Error(), OriginalBytes: info.Size()})
+			warnings = append(warnings, writeErr.Error())
+			items = append(items, compress.FileResult{Input: p, State: "failed", Reason: writeErr.Error(), OriginalBytes: info.Size()})
 			continue
-		}
-		if icInPlace && target != p {
-			_ = os.Remove(p)
 		}
 		ok++
 		outputs = append(outputs, target)
-		items = append(items, compress.FileResult{Input: p, Output: target, State: "compressed", OriginalBytes: int64(len(b)), CompressedBytes: int64(len(r.Data))})
+		items = append(items, compress.FileResult{Input: p, Output: target, State: "compressed", OriginalBytes: int64(len(b)), CompressedBytes: int64(len(r.Data)), Format: r.Format})
 	}
+
 	if plan != nil && len(outputs) > 0 {
-		outputs, e = publishOutputPlan(plan, outputs)
-		if e != nil {
-			return e
+		outputs, err = publishOutputPlan(plan, outputs)
+		if err != nil {
+			return err
 		}
 	}
+
 	status := output.StateSuccess
 	if skip+fail > 0 {
 		status = output.StateWarning
 	}
-	return renderer.Result(output.Result{Status: status, Summary: fmt.Sprintf("Compressão concluída: %d comprimida(s), %d pulada(s), %d falha(s).", ok, skip, fail), Count: ok, Data: map[string]any{"original_bytes": before, "compressed_bytes": after, "items": items}, Outputs: outputs, PrimaryOutput: firstOutput(outputs), Warnings: warnings})
+	return renderer.Result(output.Result{
+		Status:        status,
+		Summary:       fmt.Sprintf("Compressão concluída: %d comprimido(s), %d pulado(s), %d falha(s).", ok, skip, fail),
+		Count:         ok,
+		Data:          map[string]any{"original_bytes": before, "compressed_bytes": after, "items": items},
+		Outputs:       outputs,
+		PrimaryOutput: firstOutput(outputs),
+		Warnings:      warnings,
+	})
 }
+
 func firstOutput(v []string) string {
 	if len(v) > 0 {
 		return v[0]
 	}
 	return ""
 }
+
 func init() {
-	imageCompressCmd.Flags().StringVar(&icPreset, "preset", "balanced", "Preset light, balanced ou high")
-	imageCompressCmd.Flags().IntVarP(&icQuality, "quality", "q", 0, "Qualidade JPEG")
-	imageCompressCmd.Flags().IntVar(&icMaxDim, "max-dim", 0, "Dimensão máxima; 0 usa o preset")
-	imageCompressCmd.Flags().BoolVar(&icKeep, "keep-format", false, "Preserva o formato original quando possível")
-	imageCompressCmd.Flags().StringVarP(&icMin, "min-size", "s", "0", "Tamanho mínimo")
-	imageCompressCmd.Flags().BoolVarP(&icRecursive, "recursive", "r", false, "Inclui subpastas")
-	imageCompressCmd.Flags().StringVarP(&icOutput, "output", "o", "", "Destino")
-	imageCompressCmd.Flags().BoolVar(&icInPlace, "in-place", false, "Substitui originais")
-	imageCompressCmd.Flags().BoolVar(&icDry, "dry-run", false, "Simula sem gravar")
+	bindCompressFlags(imageCompressCmd, &icFlags)
 	imageCmd.AddCommand(imageCompressCmd)
 }
