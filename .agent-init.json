@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "framework": "Wather17/Agents",
+  "agents": [
+    "antigravity",
+    "codex"
+  ],
+  "templateHashes": {
+    "scripts/sync-issues.sh": "sha256:133459aae59cdd46917d4588caf419acbb7266ade23ea5e5b4ac70e64ceed334"
+  }
+}
