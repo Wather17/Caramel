@@ -38,7 +38,16 @@ caramel skills remove minha-skill`,
 var skillsCreateCmd = &cobra.Command{
 	Use:   "create <nome>",
 	Short: "Cria uma nova skill no registro local",
-	Args:  cobra.ExactArgs(1),
+	Long: `Cria uma nova skill em <configDir>/skills/<nome>/ com SKILL.md padrão e registra no manifesto local.
+
+📚 QUANDO USAR:
+Use para começar uma nova skill pessoal do zero mantendo o conteúdo fora do repositório.`,
+	Example: `# Criar uma nova skill local
+caramel skills create minha-skill --description "Automatiza tarefas diárias"
+
+# Sobrescrever uma skill existente
+caramel skills create minha-skill --description "Nova descrição" --force`,
+	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		renderer, err := output.New(outputOptionsFor(cmd), cmd.OutOrStdout(), cmd.ErrOrStderr())
 		if err != nil {
@@ -65,7 +74,16 @@ var skillsCreateCmd = &cobra.Command{
 var skillsAddCmd = &cobra.Command{
 	Use:   "add <caminho>",
 	Short: "Copia uma skill existente para o registro local",
-	Args:  cobra.ExactArgs(1),
+	Long: `Valida e copia recursivamente um diretório contendo SKILL.md (incluindo subpastas e permissões) para o registro local.
+
+📚 QUANDO USAR:
+Use para importar para o registro local uma skill já pronta em outro diretório.`,
+	Example: `# Adicionar uma skill usando o nome da pasta
+caramel skills add ./minha-skill
+
+# Adicionar com nome customizado e sobrescrever se existir
+caramel skills add ./pasta-origem --name minha-skill --force`,
+	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		renderer, err := output.New(outputOptionsFor(cmd), cmd.OutOrStdout(), cmd.ErrOrStderr())
 		if err != nil {
@@ -92,7 +110,16 @@ var skillsAddCmd = &cobra.Command{
 var skillsListCmd = &cobra.Command{
 	Use:   "list",
 	Short: "Lista todas as skills registradas localmente",
-	Args:  cobra.NoArgs,
+	Long: `Exibe todas as skills presentes em registry.json com descrição, subpastas e data de atualização.
+
+📚 QUANDO USAR:
+Use para inspecionar quais skills pessoais estão disponíveis no registro local.`,
+	Example: `# Listar skills em texto
+caramel skills list
+
+# Listar skills em JSON
+caramel skills list --json`,
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		renderer, err := output.New(outputOptionsFor(cmd), cmd.OutOrStdout(), cmd.ErrOrStderr())
 		if err != nil {
@@ -161,7 +188,13 @@ var skillsListCmd = &cobra.Command{
 var skillsRemoveCmd = &cobra.Command{
 	Use:   "remove <nome>",
 	Short: "Remove uma skill do registro local",
-	Args:  cobra.ExactArgs(1),
+	Long: `Apaga o diretório da skill em <configDir>/skills/<nome>/ e remove sua entrada do registry.json.
+
+📚 QUANDO USAR:
+Use para excluir permanentemente uma skill do registro local.`,
+	Example: `# Remover uma skill do registro local
+caramel skills remove minha-skill`,
+	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		renderer, err := output.New(outputOptionsFor(cmd), cmd.OutOrStdout(), cmd.ErrOrStderr())
 		if err != nil {
