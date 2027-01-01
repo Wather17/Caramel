@@ -2,7 +2,24 @@
 
 set -Eeuo pipefail
 
-ISSUES_DIR="${ISSUES_DIR:-issues}"
+if [[ -z "${ISSUES_DIR:-}" ]]; then
+  if command -v git >/dev/null 2>&1; then
+    cwd_root="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+    if [[ -n "$cwd_root" ]]; then
+      script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+      script_root="$(git -C "$script_dir" rev-parse --show-toplevel 2>/dev/null || true)"
+      if [[ -n "$script_root" ]]; then
+        ISSUES_DIR="$script_root/issues"
+      else
+        ISSUES_DIR="$cwd_root/issues"
+      fi
+    else
+      ISSUES_DIR="issues"
+    fi
+  else
+    ISSUES_DIR="issues"
+  fi
+fi
 tmp_dir=""
 lock_held=0
 restore_cache=0
@@ -164,4 +181,8 @@ if ((${#new_files[@]} > 0)) && ! mv -- "${new_files[@]}" "$ISSUES_DIR/"; then
 fi
 restore_cache=0
 
-printf 'Sincronização concluída com sucesso! %d issues ativas salvas em ./%s/\n' "$count" "$ISSUES_DIR"
+if [[ "$ISSUES_DIR" == /* ]]; then
+  printf 'Sincronização concluída com sucesso! %d issues ativas salvas em %s/\n' "$count" "$ISSUES_DIR"
+else
+  printf 'Sincronização concluída com sucesso! %d issues ativas salvas em ./%s/\n' "$count" "$ISSUES_DIR"
+fi

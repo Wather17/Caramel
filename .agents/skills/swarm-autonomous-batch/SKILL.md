@@ -17,34 +17,24 @@ Esta skill orienta o agente **Controller** a paralelizar a fila de issues `statu
 
 ## 2. Preparação do Lote (Controller)
 
-Antes de distribuir trabalho:
-
-1. No checkout de origem, execute `git status --short --branch` e `git worktree list --porcelain`. Preserve a branch, o HEAD, o índice e os arquivos desse checkout.
-2. Execute `git fetch --prune origin`.
-3. Crie um worktree temporário de coordenação (`git worktree add --detach <dir-coord> origin/main`) e rode `./scripts/sync-issues.sh` nele. Se a sincronização falhar, pare e reporte o erro.
-4. Leia todas as issues sincronizadas e consulte `gh pr list --state all` para detectar trabalho ativo, rascunhos ou PRs já integrados.
+Execute a etapa **Preparação do Lote** de `autonomous-batch` (§2) preservando o checkout de origem, sincronizando as issues em worktree temporário de coordenação sobre `origin/main` e consultando `gh pr list --state all` para detectar trabalho existente ou retomada.
 
 ## 3. Triagem e Clustering de Issues
 
-Classifique cada issue (`status:ready`, `status:needs-refinement`, `status:blocked`, `status:in-progress`) seguindo `autonomous-batch` e `refine-issues`.
+Classifique as issues e verifique retomada conforme `autonomous-batch` (§3) e o Gate de Prontidão de `refine-issues` (§4), respeitando eventual **escopo delimitado** informado pelo usuário (`autonomous-batch` §1) e imprimindo os clusters planejados antes de spawnar workers.
 
-Antes de spawnar workers, agrupe as issues `status:ready` em **clusters** ordenados:
+Antes de spawnar workers, agrupe as issues `status:ready` em **clusters** ordenados pela mesma precedência de `autonomous-batch` (§3: prioridade mais alta presente no cluster → menor risco/escopo → criação mais antiga):
 
 1. **Clusters unitários (`[#X]`):** issues independentes, sem dependências abertas e sem interseção relevante de arquivos, símbolos ou contratos com outras issues prontas da mesma onda.
 2. **Clusters sequenciais (`[#A -> #B -> ...]`):** agrupe no **mesmo cluster** (atribuído ao **mesmo worker**) todas as issues prontas que:
    - Possuam dependência explícita entre si (`Dependências` / `Bloqueia`); ou
    - Alterem os mesmos arquivos, pacotes ou interfaces centrais e possam conflitar se rodarem em paralelo.
 
-Ordene os clusters desbloqueados por:
-1. Prioridade mais alta presente no cluster (`priority:critical` > `high` > `medium` > `low`).
-2. Menor risco e menor escopo.
-3. Data de criação mais antiga.
-
 ## 4. Claim, Isolamento e Briefing Contratual
 
 Para cada cluster despachado até o limite de workers ativos (padrão `3`):
 
-1. **Claim prévio:** registre `status:in-progress` (ou comentário) no GitHub na primeira issue do cluster antes de criar o worker.
+1. **Claim prévio:** registre a reivindicação trocando `status:ready` por `status:in-progress` (ou comentário no GitHub, conforme `autonomous-batch` §3) na primeira issue do cluster antes de criar o worker.
 2. **Isolamento:** provisione um worktree/workspace exclusivo para o worker a partir de `origin/main` na branch `issue/<numero>-<slug>` (ou retome branch/worktree existente quando a posse for confirmada).
 3. **Memória e skills acessíveis:** confirme que o arquivo de memória ativo (`AGENTS.md`, `GEMINI.md` ou `CLAUDE.md`) e as skills existem no worktree isolado (se o projeto ainda não versionar esses arquivos, copie ou inclua os caminhos absolutos e regras essenciais no briefing).
 4. **Briefing Contratual Obrigatório:** subagentes começam sem histórico da conversa; envie sempre este contrato completo no prompt/brief do worker:
@@ -61,10 +51,10 @@ Para cada cluster despachado até o limite de workers ativos (padrão `3`):
      - NÃO rode `./scripts/sync-issues.sh` nem escolha outra issue fora do cluster.
      - NÃO troque para `main` e NÃO execute `gh pr merge`.
      - Se atualizar o próprio arquivo de memória (`AGENTS.md`/`GEMINI.md`/`CLAUDE.md`), commite na branch atual junto com a entrega (sem secrets).
-  3. Valide testes, lint/vet e build aplicáveis, revise o diff/secrets, faça push e abra o PR para `main` com `Resolves #<n1>`.
+  3. Valide testes, lint/vet e build aplicáveis (respeitando `AGENTS.md` §5: nunca declare sucesso diante de `exit code != 0` sem diagnóstico e reporte validações impedidas pelo ambiente como `NOT RUN`), revise o diff e a guarda de privacidade (`AGENTS.md` §2, sem secrets nem dados sensíveis no retorno), faça push e abra o PR para `main` com `Resolves #<n1>`. Se a sandbox bloquear escrita no `.git` compartilhado ou acesso de rede/`gh`, conclua implementação, validação local e revisão no worktree e retorne `STATUS: PREPARED_LOCAL` com resumo do PR para o Controller commitar, fazer push e abrir o PR.
 - **Fronteira de arquivos:** <arquivos esperados e restrições de outros workers ativos>.
 - **Formato obrigatório de retorno:**
-  - `STATUS`: `PR_READY` | `BLOCKED` | `NEEDS_REFINEMENT` | `CONFLICT`
+  - `STATUS`: `PR_READY` | `PREPARED_LOCAL` | `BLOCKED` | `NEEDS_REFINEMENT` | `CONFLICT`
   - `PR_URL`: link do PR (ou `N/A`)
   - `BRANCH`: nome da branch e `HEAD_SHA`
   - `FILES`: arquivos alterados
@@ -84,22 +74,21 @@ Use o fluxo acima de forma agnóstica e concretize criação, isolamento e limpe
 | **OpenAI Codex** | Controller cria `git worktree add -b issue/<n>-<slug> <dir> origin/main` e chama `spawn_agent` fixando o diretório absoluto no briefing. | `spawn_agent` não isola worktree automaticamente; respeite `max_threads` em `.codex/config.toml` e não deixe dois workers no mesmo diretório. |
 | **OpenCode** | Controller **obrigatoriamente** cria `git worktree add -b issue/<n>-<slug> <dir> origin/main` e invoca o subagente (`task` tool) fixando todas as edições e comandos nesse caminho absoluto. | Subagentes em background no OpenCode compartilham o diretório pai por padrão; nunca omita o worktree dedicado. |
 
+**Política de modelo para workers:** por padrão, herde o modelo do Controller. Se o usuário solicitar um modelo nominal ou nível de raciocínio que não esteja exposto pelo harness de subagentes, nunca degrade silenciosamente nem trave a delegação sem aviso — registre a indisponibilidade e herde o modelo do Controller (quando compatível com a restrição do usuário) ou peça confirmação antes de substituir.
+
 ## 6. Gate Serializado e Continuidade de Clusters (Controller)
 
-Quando um worker retornar `PR_READY`:
+Quando um worker retornar `PREPARED_LOCAL`, o Controller audita o worktree (diff, escopo, guarda de privacidade de `AGENTS.md` §2 e validações/itens `NOT RUN`), executa commit, push e abre o PR com `Resolves #<numero>` antes de prosseguir para os passos abaixo.
 
-1. Confira critérios de aceite, escopo, ausência de secrets, documentação pertinente (`project-docs`) e testes locais reportados.
+Quando o PR estiver aberto (`PR_READY` ou após handoff de `PREPARED_LOCAL`):
+
+1. Valide todos os **Gates de Integração** definidos em `autonomous-batch` (§5: critérios de aceite, testes locais reportados, diff/secrets e guarda de privacidade de `AGENTS.md` §2, documentação `project-docs`, ausência de conflitos/comentários pendentes e **Política de CI e Bootstrap**). O **Controller** é o único responsável por classificar o estado da CI (`PASSED`, `PENDING`, `FAILED`, `NOT_CONFIGURED`, `NOT_APPLICABLE` ou `UNAVAILABLE`) contra a base atualizada e o `HEAD` exato antes de cada merge — inclusive para PRs preparados durante bootstrap; workers não têm permissão de integrar. Em bloqueio localizado, continue os demais clusters elegíveis. Em caso de vazamento já publicado, recuse o merge sem reproduzir o dado sensível e isole apenas o PR afetado conforme `AGENTS.md` §2.
 2. Se outro PR do lote avançou `main` e causou desatualização ou conflito, atualize o PR (`gh pr update-branch`) ou instrua o próprio worker a fazer rebase sobre `origin/main`, revalidar e reenviar antes do merge.
-3. Aguarde a CI verde com `gh pr checks <PR> --watch`.
-4. Estando tudo verde e sem comentários pendentes, execute:
-   ```bash
-   gh pr merge <PR> --merge --match-head-commit <SHA-validado> --delete-branch
-   ```
-5. Confirme o fechamento da issue e execute `git fetch --prune origin`.
-6. **Se o cluster do worker tiver próxima issue (`#B`):**
-   - Faça o claim de `#B` no GitHub (`status:in-progress`).
+3. Estando tudo verde, execute o merge conforme `autonomous-batch` (§5, com `--match-head-commit <SHA-validado> --delete-branch`), confirme o fechamento da issue, remova `status:in-progress` (e eventual `status:ready` residual) da issue fechada e rode `git fetch --prune origin`. Notifique e libere imediatamente workers que aguardavam essa dependência (espera por serialização de merge não caracteriza stall).
+4. **Se o cluster do worker tiver próxima issue (`#B`):**
+   - Faça o claim de `#B` no GitHub trocando `status:ready` por `status:in-progress`.
    - Instrua o **mesmo worker** a atualizar seu worktree para a nova `origin/main` (`git fetch --prune origin && git switch -c issue/<B>-<slug> origin/main`) e executar `#B` seguindo o mesmo contrato.
-7. **Se o cluster terminou:** remova com segurança o worktree/branch local do worker (ou encerre o membro do swarm após confirmar estado limpo) e despache o próximo cluster `status:ready` disponível.
+5. **Se o cluster terminou:** aplique a limpeza segura de `autonomous-batch` (§5) ao worktree/branch do worker (ou encerre o membro do swarm após confirmar estado limpo) e despache o próximo cluster `status:ready` disponível.
 
 ## 7. Bloqueios, Falhas e Encerramento
 
