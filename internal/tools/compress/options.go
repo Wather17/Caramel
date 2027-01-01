@@ -25,6 +25,10 @@ type Options struct {
 type ResolvedOptions struct {
 	Quality, MaxDim int
 	KeepFormat      bool
+	// SkipSizeCheck permite que chamadores (ex.: PDF) comparem o tamanho
+	// do stream reencodado contra o stream original do contêiner em vez
+	// dos bytes intermediários extraídos.
+	SkipSizeCheck bool
 }
 
 func ResolveOptions(opts Options) (ResolvedOptions, error) {
