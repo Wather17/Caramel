@@ -162,4 +162,46 @@ func TestSkillsCLIFlowAndJSON(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(tmp, ".claude", "skills", "beta-skill")); !os.IsNotExist(err) {
 		t.Fatal("beta-skill deveria ter sido removida de claude")
 	}
+
+	// export & import --json
+	skillsExportSkills = nil
+	skillsExportForce = false
+	skillsImportSkills = nil
+	skillsImportForce = false
+	t.Cleanup(func() {
+		skillsExportSkills = nil
+		skillsImportSkills = nil
+	})
+	zipPath := filepath.Join(tmp, "skills-cli.zip")
+	resetFlags()
+	expJSON, err := execCmd("skills", "export", zipPath, "--json")
+	if err != nil {
+		t.Fatalf("skills export --json falhou: %v", err)
+	}
+	var expRes struct {
+		Status output.State         `json:"status"`
+		Data   skills.ArchiveResult `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(expJSON), &expRes); err != nil {
+		t.Fatalf("JSON de export inválido: %v\n%s", err, expJSON)
+	}
+	if expRes.Status != output.StateSuccess || len(expRes.Data.Skills) != 1 {
+		t.Fatalf("resultado de export inesperado: %+v", expRes)
+	}
+
+	resetFlags()
+	impJSON, err := execCmd("skills", "import", zipPath, "--force", "--json")
+	if err != nil {
+		t.Fatalf("skills import --force --json falhou: %v", err)
+	}
+	var impRes struct {
+		Status output.State         `json:"status"`
+		Data   skills.ArchiveResult `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(impJSON), &impRes); err != nil {
+		t.Fatalf("JSON de import inválido: %v\n%s", err, impJSON)
+	}
+	if impRes.Status != output.StateSuccess || len(impRes.Data.Skills) != 1 {
+		t.Fatalf("resultado de import inesperado: %+v", impRes)
+	}
 }

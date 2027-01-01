@@ -30,6 +30,12 @@ var (
 	skillsUninstallAgents []string
 	skillsUninstallScope  string
 	skillsUninstallPath   string
+
+	skillsExportSkills []string
+	skillsExportForce  bool
+
+	skillsImportSkills []string
+	skillsImportForce  bool
 )
 
 var skillsCmd = &cobra.Command{
@@ -393,6 +399,79 @@ caramel skills uninstall minha-skill --scope project --path .`,
 	},
 }
 
+var skillsExportCmd = &cobra.Command{
+	Use:   "export <arquivo.zip>",
+	Short: "Exporta skills locais para um arquivo .zip portátil",
+	Long: `Empacota todas as skills do registro local (ou apenas as especificadas via --skill) em um arquivo .zip com estrutura padrão <nome>/SKILL.md preservando permissões.
+
+📚 QUANDO USAR:
+Use para fazer backup ou migrar suas skills pessoais para outra máquina.`,
+	Example: `# Exportar todas as skills registradas
+caramel skills export backup-skills.zip
+
+# Exportar apenas uma skill específica sobrescrevendo o arquivo
+caramel skills export minha-skill.zip --skill minha-skill --force`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		renderer, err := output.New(outputOptionsFor(cmd), cmd.OutOrStdout(), cmd.ErrOrStderr())
+		if err != nil {
+			return err
+		}
+		reg, err := skills.OpenDefaultRegistry()
+		if err != nil {
+			return err
+		}
+		res, err := reg.ExportZip(args[0], skillsExportSkills, skillsExportForce)
+		if err != nil {
+			return err
+		}
+		return renderer.Result(output.Result{
+			Status:        output.StateSuccess,
+			Summary:       fmt.Sprintf("%d skill(s) exportada(s) para %s.", len(res.Skills), res.ArchivePath),
+			Count:         len(res.Skills),
+			PrimaryOutput: res.ArchivePath,
+			Outputs:       []string{res.ArchivePath},
+			Data:          res,
+		})
+	},
+}
+
+var skillsImportCmd = &cobra.Command{
+	Use:   "import <arquivo.zip>",
+	Short: "Importa skills de um arquivo .zip para o registro local",
+	Long: `Valida o arquivo .zip contra Zip Slip, extrai as skills preservando permissões executáveis e registra cada uma em registry.json.
+
+📚 QUANDO USAR:
+Use para restaurar um backup ou trazer skills portáteis de outra máquina.`,
+	Example: `# Importar todas as skills de um arquivo .zip
+caramel skills import backup-skills.zip
+
+# Importar apenas uma skill sobrescrevendo conflitos
+caramel skills import backup-skills.zip --skill minha-skill --force`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		renderer, err := output.New(outputOptionsFor(cmd), cmd.OutOrStdout(), cmd.ErrOrStderr())
+		if err != nil {
+			return err
+		}
+		reg, err := skills.OpenDefaultRegistry()
+		if err != nil {
+			return err
+		}
+		res, err := reg.ImportZip(args[0], skillsImportSkills, skillsImportForce)
+		if err != nil {
+			return err
+		}
+		return renderer.Result(output.Result{
+			Status:  output.StateSuccess,
+			Summary: fmt.Sprintf("%d skill(s) importada(s) de %s.", len(res.Skills), res.ArchivePath),
+			Count:   len(res.Skills),
+			Outputs: []string{res.ArchivePath},
+			Data:    res,
+		})
+	},
+}
+
 func parseAgentsFlag(raw []string) ([]skills.Agent, error) {
 	if len(raw) == 0 {
 		return nil, nil
@@ -430,6 +509,12 @@ func init() {
 	skillsUninstallCmd.Flags().StringVar(&skillsUninstallScope, "scope", "global", "Escopo da desinstalação: global ou project")
 	skillsUninstallCmd.Flags().StringVar(&skillsUninstallPath, "path", ".", "Diretório raiz do projeto (usado com --scope project)")
 
+	skillsExportCmd.Flags().StringArrayVar(&skillsExportSkills, "skill", nil, "Skill a exportar (padrão: todas do registro)")
+	skillsExportCmd.Flags().BoolVar(&skillsExportForce, "force", false, "Sobrescreve o arquivo .zip se já existir")
+
+	skillsImportCmd.Flags().StringArrayVar(&skillsImportSkills, "skill", nil, "Skill a importar (padrão: todas válidas no .zip)")
+	skillsImportCmd.Flags().BoolVar(&skillsImportForce, "force", false, "Sobrescreve skills já existentes no registro")
+
 	skillsCmd.AddCommand(skillsCreateCmd)
 	skillsCmd.AddCommand(skillsAddCmd)
 	skillsCmd.AddCommand(skillsListCmd)
@@ -437,5 +522,7 @@ func init() {
 	skillsCmd.AddCommand(skillsInstallCmd)
 	skillsCmd.AddCommand(skillsSyncCmd)
 	skillsCmd.AddCommand(skillsUninstallCmd)
+	skillsCmd.AddCommand(skillsExportCmd)
+	skillsCmd.AddCommand(skillsImportCmd)
 	RootCmd.AddCommand(skillsCmd)
 }
