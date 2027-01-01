@@ -110,4 +110,56 @@ func TestSkillsCLIFlowAndJSON(t *testing.T) {
 	if _, err := execCmd("skills", "remove", "alpha-skill"); err == nil {
 		t.Fatal("skills remove inexistente deveria falhar")
 	}
+
+	// install global em claude e gemini (-> antigravity)
+	skillsInstallAgents = nil
+	skillsInstallSkills = nil
+	skillsInstallScope = "global"
+	skillsInstallPath = "."
+	skillsInstallForce = false
+	skillsInstallNoGitignore = false
+	skillsSyncScope = "global"
+	skillsSyncPath = "."
+	skillsSyncForce = false
+	skillsUninstallAgents = nil
+	skillsUninstallScope = "global"
+	skillsUninstallPath = "."
+	t.Cleanup(func() {
+		skillsInstallAgents = nil
+		skillsInstallSkills = nil
+		skillsUninstallAgents = nil
+	})
+
+	resetFlags()
+	if _, err := execCmd("skills", "install", "--agent", "gemini", "--agent", "claude", "--skill", "beta-skill"); err != nil {
+		t.Fatalf("skills install falhou: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(tmp, ".gemini", "antigravity", "skills", "beta-skill", "SKILL.md")); err != nil {
+		t.Fatalf("skill não instalada no antigravity via alias gemini: %v", err)
+	}
+
+	// list deve indicar onde está instalada
+	resetFlags()
+	listInstalledOut, err := execCmd("skills", "list")
+	if err != nil {
+		t.Fatalf("skills list após install falhou: %v", err)
+	}
+	if !strings.Contains(listInstalledOut, "antigravity:global") || !strings.Contains(listInstalledOut, "claude:global") {
+		t.Errorf("list deveria indicar instalações globais:\n%s", listInstalledOut)
+	}
+
+	// sync
+	resetFlags()
+	if _, err := execCmd("skills", "sync"); err != nil {
+		t.Fatalf("skills sync falhou: %v", err)
+	}
+
+	// uninstall
+	resetFlags()
+	if _, err := execCmd("skills", "uninstall", "beta-skill", "--agent", "claude"); err != nil {
+		t.Fatalf("skills uninstall falhou: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(tmp, ".claude", "skills", "beta-skill")); !os.IsNotExist(err) {
+		t.Fatal("beta-skill deveria ter sido removida de claude")
+	}
 }
