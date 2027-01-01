@@ -89,7 +89,7 @@ func CompressImageBytes(data []byte, opts ResolvedOptions) (ImageResult, error) 
 	if err != nil {
 		return ImageResult{}, err
 	}
-	if len(out.Bytes()) >= len(data) {
+	if !opts.SkipSizeCheck && len(out.Bytes()) >= len(data) {
 		return ImageResult{Skipped: true, Reason: "resultado não reduziu o tamanho original", Width: w, Height: h}, nil
 	}
 	ext := ".jpg"
