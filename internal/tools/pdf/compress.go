@@ -167,7 +167,12 @@ func CompressPDFWithOptions(inputPath, outputPath string, opts PDFCompressOption
 			continue
 		}
 
-		compRes, err := compress.CompressImageBytes(rawBytes, opts.Compress)
+		// Compara o tamanho contra o stream original do PDF (origSD) em vez dos
+		// bytes intermediários extraídos por pdfcpu.ExtractImage, que podem ser
+		// reencodados em PNG menor que o stream Flate/sem compressão real no PDF.
+		imgOpts := opts.Compress
+		imgOpts.SkipSizeCheck = true
+		compRes, err := compress.CompressImageBytes(rawBytes, imgOpts)
 		if err != nil {
 			result.Images.Skipped++
 			result.Warnings = append(result.Warnings, fmt.Sprintf("obj %d: formato não recomprimível (%v)", objNr, err))
@@ -189,7 +194,7 @@ func CompressPDFWithOptions(inputPath, outputPath string, opts PDFCompressOption
 
 		origSize := streamWithSMaskSize(ctx, &origSD)
 		newSize := streamWithSMaskSize(ctx, newSD)
-		if origSize > 0 && newSize >= origSize {
+		if (origSize > 0 && newSize >= origSize) || (origSize == 0 && len(compRes.Data) >= len(rawBytes)) {
 			result.Images.Skipped++
 			continue
 		}
